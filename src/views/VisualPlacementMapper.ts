@@ -25,12 +25,12 @@ export class VisualPlacementMapper {
   static deck(type: VehicleType, lane: LaneIndex, logicalX: number, logicalY: number): VisualProjection {
     const rear = lane === 0;
     const projectedY = logicalY + (rear ? -5 : 4);
-    const perspectiveX = (195 - logicalX) * 0.08;
+    const perspectiveX = (195 - logicalX) * 0.25 + 30;
     return {
       x: logicalX,
       y: logicalY,
       containerScale: 0.92,
-      artOffsetX: perspectiveX + (rear ? 4 : 2),
+      artOffsetX: perspectiveX + (rear ? 2 : 0),
       artOffsetY: rear ? -4 : 2,
       artScale: VEHICLE_CALIBRATION[type] * (rear ? 0.9 : 1.03),
       depth: depthAt(logicalX, projectedY),
