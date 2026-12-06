@@ -15,6 +15,22 @@ export class JourneyPresentation {
 
   get currentPort(): PortId { return this.activePort; }
 
+  departToOpenWater(onOpenWater: () => void): void {
+    const duration = REDUCED_MOTION ? 180 : VISUAL.motion.journey;
+    const departureDuration = duration * 0.6;
+    const openWaterDuration = duration * 0.4;
+    this.scene.tweens.add({
+      targets: this.harbour.container,
+      x: -430,
+      duration: departureDuration,
+      ease: 'Sine.in',
+      onComplete: () => {
+        this.harbour.destroy();
+        this.scene.time.delayedCall(openWaterDuration, onOpenWater);
+      },
+    });
+  }
+
   travelTo(port: PortId, onArrive: () => void): void {
     const duration = REDUCED_MOTION ? 180 : VISUAL.motion.journey;
     const departureDuration = duration * 0.34;

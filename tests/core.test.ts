@@ -12,6 +12,38 @@ import { RouteSystem } from '../src/systems/RouteSystem';
 import { TideSystem } from '../src/systems/TideSystem';
 import { ManifestSystem } from '../src/systems/ManifestSystem';
 import { MasterySystem } from '../src/systems/MasterySystem';
+import { VisualPlacementMapper } from '../src/views/VisualPlacementMapper';
+
+describe('VisualPlacementMapper', () => {
+  it('keeps deck hit centres logical while projecting rear and front artwork independently', () => {
+    const rear = VisualPlacementMapper.deck('car', 0, 127, 313.5);
+    const front = VisualPlacementMapper.deck('car', 1, 127, 368.5);
+    expect([rear.x, rear.y]).toEqual([127, 313.5]);
+    expect([front.x, front.y]).toEqual([127, 368.5]);
+    expect(rear.artScale).toBeLessThan(front.artScale);
+    expect(rear.artOffsetY).toBeLessThan(front.artOffsetY);
+    expect(rear.depth).toBeLessThan(front.depth);
+  });
+
+  it('uses deterministic dock slots with a lower, larger foreground row', () => {
+    const rear = VisualPlacementMapper.staging('van', 0);
+    const front = VisualPlacementMapper.staging('van', 3);
+    expect(VisualPlacementMapper.staging('van', 3)).toEqual(front);
+    expect(front.y).toBeGreaterThan(rear.y);
+    expect(front.artScale).toBeGreaterThan(rear.artScale);
+    expect(front.depth).toBeGreaterThan(rear.depth);
+  });
+
+  it('calibrates each vehicle family independently', () => {
+    const motorcycle = VisualPlacementMapper.deck('motorcycle', 1, 100, 100);
+    const car = VisualPlacementMapper.deck('car', 1, 100, 100);
+    const van = VisualPlacementMapper.deck('van', 1, 100, 100);
+    const ambulance = VisualPlacementMapper.deck('ambulance', 1, 100, 100);
+    const truck = VisualPlacementMapper.deck('truck', 1, 100, 100);
+    expect(new Set([motorcycle.artScale, car.artScale, van.artScale, ambulance.artScale, truck.artScale]).size).toBe(5);
+    expect(truck.artScale).toBeLessThan(car.artScale);
+  });
+});
 
 describe('PlacementSystem', () => {
   const level = getLevel(2);

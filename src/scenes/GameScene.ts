@@ -20,6 +20,7 @@ import { MasterySystem } from '../systems/MasterySystem';
 import { addButton, addMasteryMark, addPanel, addStars, addWaterBackdrop, textStyle } from '../ui/theme';
 import { Sfx } from '../utils/Sfx';
 import { JourneyPresentation } from '../views/JourneyPresentation';
+import { VisualPlacementMapper, type VisualProjection } from '../views/VisualPlacementMapper';
 
 interface GameSceneData { levelId?: number; attemptMetrics?: AttemptMetrics }
 
@@ -147,14 +148,23 @@ export class GameScene extends Phaser.Scene {
         badge = this.add.container(vehicle.type === 'motorcycle' ? 0 : width / 2 - 21, vehicle.type === 'motorcycle' ? -30 : 1, [badgeBg, badgeLabel]).setDepth(5);
       }
       const lock = this.add.text(-width / 2 + 15, -29, 'LOCK', textStyle(7, '#fff4c7')).setOrigin(0.5).setBackgroundColor('#203e4a').setPadding(4, 2).setDepth(6).setVisible(false);
-      const container = this.add.container(0, 0, badge ? [body, label, badge, lock] : [body, label, lock]).setSize(width, 96).setDepth(10);
+      const overlay = this.add.container(0, 0, badge ? [label, badge, lock] : [label, lock]).setDepth(70);
+      const container = this.add.container(0, 0, [body]).setSize(width, 96).setDepth(10);
       if (badge) container.setData('destinationBadge', badge);
       container.setData('lockBadge', lock);
-      container.setData('vehicleId', vehicle.id).setData('queueIndex', index).setData('vehicleArt', body).setData('baseArtScale', artScale).setData('vehicleLabel', label).setInteractive({ useHandCursor: true, draggable: true });
+      container.setData('vehicleId', vehicle.id).setData('queueIndex', index).setData('vehicleArt', body).setData('vehicleOverlay', overlay).setData('baseArtScale', artScale).setData('vehicleLabel', label).setData('vehicleWidth', width).setData('priority', Boolean(vehicle.priority)).setInteractive({ useHandCursor: true, draggable: true });
       this.input.setDraggable(container);
       this.bindDrag(container, vehicle);
       this.vehicles.set(vehicle.id, container);
     });
+  }
+
+  update(): void {
+    for (const container of this.vehicles.values()) {
+      const overlay = container.getData('vehicleOverlay') as Phaser.GameObjects.Container | undefined;
+      overlay?.setPosition(container.x, container.y).setScale(container.scaleX, container.scaleY).setAngle(container.angle)
+        .setAlpha(container.alpha).setVisible(container.visible).setDepth(70 + container.y / 1000);
+    }
   }
 
   private bindDrag(container: Phaser.GameObjects.Container, vehicle: VehicleInstance): void {
@@ -260,31 +270,28 @@ export class GameScene extends Phaser.Scene {
       this.input.setDraggable(container);
       const locked = this.manifestState?.lockedVehicleIds.includes(vehicle.id) ?? false;
       (container.getData('lockBadge') as Phaser.GameObjects.Text | undefined)?.setVisible(locked);
-      const art = container.getData('vehicleArt') as Phaser.GameObjects.Image;
       const baseArtScale = container.getData('baseArtScale') as number;
       const placement = this.state.placements.find((item) => item.vehicleId === vehicle.id);
+      let projection: VisualProjection;
+      let duration: number;
+      let ease: string;
       if (placement) {
         const length = getVehicleDefinition(vehicle.type).length;
-        const targetX = DECK_X + placement.startCell * CELL_W + length * CELL_W / 2;
-        const targetY = DECK_Y + placement.lane * CELL_H + CELL_H / 2;
-        art.setPosition(placement.lane * 4 - 2, placement.lane === 0 ? -4 : 2).setScale(baseArtScale);
-        if (animatedVehicleId === vehicle.id && !REDUCED_MOTION) {
-          this.tweens.add({ targets: container, x: targetX, y: targetY, scale: 0.92, angle: 0, duration: 190, ease: 'Back.out' });
-        } else container.setPosition(targetX, targetY).setScale(0.92).setAngle(0);
-        this.setBadgeScreenScale(container, 0.92);
-        container.setDepth(this.vehicleRenderDepth(targetX, targetY));
+        const logicalX = DECK_X + placement.startCell * CELL_W + length * CELL_W / 2;
+        const logicalY = DECK_Y + placement.lane * CELL_H + CELL_H / 2;
+        projection = VisualPlacementMapper.deck(vehicle.type, placement.lane, logicalX, logicalY);
+        duration = 190;
+        ease = 'Back.out';
       } else {
-        const column = visibleIndex % 3;
-        const row = Math.floor(visibleIndex / 3);
-        const targetX = 66 + column * 129;
-        const targetY = 146 + row * 58;
-        art.setPosition((column - 1) * 2, row % 2 === 0 ? 0 : 2).setScale(baseArtScale * 1.65);
-        if (animatedVehicleId === vehicle.id && !REDUCED_MOTION) {
-          this.tweens.add({ targets: container, x: targetX, y: targetY, scale: 0.57, angle: 0, duration: 180, ease: 'Sine.out' });
-        } else container.setPosition(targetX, targetY).setScale(0.57).setAngle(0);
-        this.setBadgeScreenScale(container, 0.57);
-        container.setDepth(this.vehicleRenderDepth(targetX, targetY));
+        projection = VisualPlacementMapper.staging(vehicle.type, visibleIndex);
+        duration = 180;
+        ease = 'Sine.out';
       }
+      this.applyVehicleProjection(container, projection, baseArtScale);
+      if (animatedVehicleId === vehicle.id && !REDUCED_MOTION) {
+        this.tweens.add({ targets: container, x: projection.x, y: projection.y, scale: projection.containerScale, angle: 0, duration, ease });
+      } else container.setPosition(projection.x, projection.y).setScale(projection.containerScale).setAngle(0);
+      container.setDepth(projection.depth);
     });
     this.updateBalance(animatedVehicleId !== undefined);
     if (animatedVehicleId && !REDUCED_MOTION) {
@@ -294,8 +301,20 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
-  private vehicleRenderDepth(x: number, y: number): number {
-    return 10 + y / 1000 + x / 1000000;
+  private applyVehicleProjection(container: Phaser.GameObjects.Container, projection: VisualProjection, baseArtScale: number): void {
+    const art = container.getData('vehicleArt') as Phaser.GameObjects.Image;
+    const badge = container.getData('destinationBadge') as Phaser.GameObjects.Container | undefined;
+    const label = container.getData('vehicleLabel') as Phaser.GameObjects.Text | undefined;
+    const lock = container.getData('lockBadge') as Phaser.GameObjects.Text | undefined;
+    const width = container.getData('vehicleWidth') as number;
+    const priority = container.getData('priority') as boolean;
+    const inverseScale = 1 / projection.containerScale;
+    const anchorX = Math.max(0, width * projection.containerScale / 2 - 18) * inverseScale;
+    art.setPosition(projection.artOffsetX, projection.artOffsetY).setScale(baseArtScale * projection.artScale);
+    this.setBadgeScreenScale(container, projection.containerScale);
+    badge?.setPosition(anchorX, projection.overlayY * inverseScale);
+    label?.setPosition(0, (projection.overlayY - (priority ? 15 : 11)) * inverseScale);
+    lock?.setPosition(-anchorX, (projection.overlayY + 13) * inverseScale);
   }
 
   private drawBalancePanel(): void {
@@ -387,11 +406,13 @@ export class GameScene extends Phaser.Scene {
       Sfx.play('wake');
       this.tweens.add({
         targets: [this.ferryVisual, this.wake, ...this.vehicles.values()], x: '+=20', duration: REDUCED_MOTION ? 1 : 650,
-        ease: 'Sine.inOut', onComplete: () => this.time.delayedCall(REDUCED_MOTION ? 1 : 320, () => {
-          if (this.level.route) this.animateRoute(route.stops, 0);
-          else this.animateUnload(order);
-        }),
+        ease: 'Sine.inOut',
       });
+      if (this.level.route) this.animateRoute(route.stops, 0);
+      else {
+        this.feedbackText.setText('OPEN WATER • HARBOUR CLEAR').setColor('#d9ffd6');
+        this.journey.departToOpenWater(() => this.animateUnload(order));
+      }
     } });
   }
 
