@@ -31,7 +31,7 @@ export class JourneyPresentation {
     });
   }
 
-  travelTo(port: PortId, onArrive: () => void): void {
+  travelTo(port: PortId, onArrive: () => void, onOpenWater?: () => void): void {
     const duration = REDUCED_MOTION ? 180 : VISUAL.motion.journey;
     const departureDuration = duration * 0.34;
     const openWaterDuration = duration * 0.18;
@@ -49,6 +49,7 @@ export class JourneyPresentation {
       ease: 'Sine.in',
       onComplete: () => {
         this.harbour.destroy();
+        onOpenWater?.();
         this.scene.time.delayedCall(openWaterDuration, () => {
           const incoming = new HarbourView(this.scene, port, 430);
           this.scene.tweens.add({

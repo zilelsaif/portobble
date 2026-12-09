@@ -22,5 +22,9 @@ export const GAME_CONFIG = {
   },
 } as const;
 
-export const DEBUG_MODE = new URLSearchParams(window.location.search).has('debug');
-export const REDUCED_MOTION = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+const runtimeWindow = typeof window === 'undefined' ? undefined : window;
+const runtimeSearch = new URLSearchParams(runtimeWindow?.location.search ?? '');
+
+export const DEBUG_MODE = runtimeSearch.has('debug');
+export const TOP_DOWN_PRESENTATION = runtimeSearch.get('visual') !== 'legacy';
+export const REDUCED_MOTION = runtimeWindow?.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;

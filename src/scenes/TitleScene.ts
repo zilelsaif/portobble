@@ -25,7 +25,7 @@ export class TitleScene extends Phaser.Scene {
       else this.scene.start('LevelSelect', { chapter: Math.min(4, Math.floor((save.highestUnlockedLevel - 1) / 10)) });
     });
     addButton(this,195,571,168,42,'LEVELS',()=>this.scene.start('LevelSelect'),'secondary');
-    this.add.text(195, 661, `${GAME_CONFIG.version} • MINIATURE HARBOUR EDITION`, textStyle(11, '#c4ded8')).setOrigin(0.5);
+    this.add.text(195, 661, `${GAME_CONFIG.version} • TOP-DOWN HARBOUR EDITION`, textStyle(11, '#c4ded8')).setOrigin(0.5);
     const sound=addButton(this,338,35,88,44,save.muted?'AUDIO OFF':'AUDIO ON',()=>{
       const muted = SaveSystem.toggleMuted();
       const label = sound.list.find((item) => item instanceof Phaser.GameObjects.Text) as Phaser.GameObjects.Text | undefined;

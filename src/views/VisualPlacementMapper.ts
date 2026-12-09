@@ -1,4 +1,5 @@
 import type { LaneIndex, VehicleType } from '../models/game';
+import { TOP_DOWN_PRESENTATION } from '../config/gameConfig';
 
 export interface VisualProjection {
   x: number;
@@ -22,7 +23,17 @@ const VEHICLE_CALIBRATION: Record<VehicleType, number> = {
 const depthAt = (x: number, y: number): number => 10 + y / 1000 + x / 1000000;
 
 export class VisualPlacementMapper {
-  static deck(type: VehicleType, lane: LaneIndex, logicalX: number, logicalY: number): VisualProjection {
+  static deck(type: VehicleType, lane: LaneIndex, logicalX: number, logicalY: number, topDown = TOP_DOWN_PRESENTATION): VisualProjection {
+    if (topDown) return {
+      x: logicalX,
+      y: logicalY,
+      containerScale: 1,
+      artOffsetX: 0,
+      artOffsetY: 0,
+      artScale: 1,
+      depth: depthAt(logicalX, logicalY),
+      overlayY: -30,
+    };
     const rear = lane === 0;
     const projectedY = logicalY + (rear ? -5 : 4);
     const perspectiveX = (195 - logicalX) * 0.25 + 30;
@@ -38,7 +49,14 @@ export class VisualPlacementMapper {
     };
   }
 
-  static staging(type: VehicleType, index: number): VisualProjection {
+  static staging(type: VehicleType, index: number, topDown = TOP_DOWN_PRESENTATION): VisualProjection {
+    if (topDown) {
+      const column = index % 6;
+      const row = Math.floor(index / 6);
+      const x = 40 + column * 62;
+      const y = 152 + row * 31;
+      return { x, y, containerScale: 0.64, artOffsetX: 0, artOffsetY: 0, artScale: 1, depth: depthAt(x, y), overlayY: -30 };
+    }
     const column = index % 3;
     const row = Math.floor(index / 3);
     const front = row % 2 === 1;

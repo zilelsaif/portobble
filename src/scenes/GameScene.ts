@@ -1,9 +1,9 @@
 import Phaser from 'phaser';
-import { DEBUG_MODE, GAME_CONFIG, REDUCED_MOTION } from '../config/gameConfig';
+import { DEBUG_MODE, GAME_CONFIG, REDUCED_MOTION, TOP_DOWN_PRESENTATION } from '../config/gameConfig';
 import { getLevel } from '../data/levels';
 import { getVehicleDefinition } from '../data/vehicles';
 import { getPortMetadata, portFullName, portShortName } from '../data/ports';
-import type { AttemptMetrics, FerryState, LaneIndex, LevelDefinition, ManifestState, Placement, RouteLegDefinition, VehicleInstance } from '../models/game';
+import type { AttemptMetrics, FerryState, LaneIndex, LevelDefinition, ManifestState, Placement, PortId, RouteLegDefinition, VehicleInstance } from '../models/game';
 import { BalanceSystem } from '../systems/BalanceSystem';
 import { ExitSystem } from '../systems/ExitSystem';
 import { FeedbackSystem } from '../systems/FeedbackSystem';
@@ -49,6 +49,9 @@ export class GameScene extends Phaser.Scene {
   private tideText?: Phaser.GameObjects.Text;
   private objectiveText!: Phaser.GameObjects.Text;
   private masteryText?: Phaser.GameObjects.Text;
+  private waitingLabel!: Phaser.GameObjects.Text;
+  private sailButton!: Phaser.GameObjects.Container;
+  private placementControls: Phaser.GameObjects.Container[] = [];
   private attemptMetrics: AttemptMetrics = MasterySystem.initialMetrics();
   private manifestState?: ManifestState;
   private scoringState: FerryState = { placements: [] };
@@ -73,7 +76,11 @@ export class GameScene extends Phaser.Scene {
 
   create(): void {
     addWaterBackdrop(this, false);
-    this.journey = new JourneyPresentation(this, this.level.route?.startPort ?? 'A');
+    const requestedArtPort = new URLSearchParams(window.location.search).get('artPort');
+    const initialVisualPort = DEBUG_MODE && ['A', 'B', 'C', 'D'].includes(requestedArtPort ?? '')
+      ? requestedArtPort as PortId
+      : this.level.route?.startPort ?? 'A';
+    this.journey = new JourneyPresentation(this, initialVisualPort);
     this.add.rectangle(195, 27, 390, 54, GAME_CONFIG.colors.navy, 0.96);
     this.add.text(19, 14, `ROUTE ${String(this.level.id).padStart(2, '0')}`, textStyle(12, '#d7e7df', 'left')).setLetterSpacing(1.4);
     this.add.text(19, 31, this.level.title.toUpperCase(), textStyle(18, '#fff7df', 'left'));
@@ -94,7 +101,7 @@ export class GameScene extends Phaser.Scene {
     objectivePanel.setDepth(1);
     if (this.level.mastery) this.masteryText = this.add.text(195, 101, `MASTERY • ${MasterySystem.description(this.level.mastery)}`, textStyle(9, '#ffe09a')).setOrigin(0.5)
       .setBackgroundColor('#17313acc').setPadding(7, 2);
-    this.add.text(28, this.level.mastery ? 122 : 104, this.level.rules.priorityExit ? 'PRIORITY VEHICLES' : 'WAITING VEHICLES', textStyle(11, '#fff7df', 'left'))
+    this.waitingLabel = this.add.text(28, this.level.mastery ? 122 : 104, this.level.rules.priorityExit ? 'PRIORITY VEHICLES' : 'WAITING VEHICLES', textStyle(11, '#fff7df', 'left'))
       .setLetterSpacing(1.1).setBackgroundColor('#17313acc').setPadding(6, 2);
     this.drawFerry();
     this.createVehicles();
@@ -115,8 +122,14 @@ export class GameScene extends Phaser.Scene {
   private drawFerry(): void {
     this.wake = this.add.graphics({ x: 195, y: DECK_Y + CELL_H }).setAlpha(0);
     this.wake.lineStyle(5, GAME_CONFIG.colors.foam, 0.6).lineBetween(-178, 72, -245, 95).lineBetween(-178, 51, -258, 54);
-    const ferry = this.add.image(0, 0, 'ferry').setDisplaySize(360, 180);
+    const ferry = this.add.image(0, 0, TOP_DOWN_PRESENTATION ? 'hf02-ferry' : 'ferry').setDisplaySize(360, 180);
     this.ramp = this.add.graphics().setVisible(false);
+    if (TOP_DOWN_PRESENTATION) {
+      this.ramp.fillStyle(GAME_CONFIG.colors.orange, 1).fillRoundedRect(142, -54, 35, 108, 4);
+      this.ramp.lineStyle(3, GAME_CONFIG.colors.ink, 1).strokeRoundedRect(142, -54, 35, 108, 4);
+      this.ramp.lineStyle(3, 0xfff7df, 0.9).lineBetween(153, -27, 168, -27).lineBetween(153, 27, 168, 27);
+      this.ramp.setVisible(true);
+    }
     const exitA = this.add.text(159, -25, 'EXIT  →', textStyle(10, '#fff7df')).setOrigin(0.5);
     const exitB = this.add.text(159, 29, 'EXIT  →', textStyle(10, '#fff7df')).setOrigin(0.5);
     this.exitCues = [exitA, exitB];
@@ -135,11 +148,13 @@ export class GameScene extends Phaser.Scene {
     ManifestSystem.allVehicles(this.level).forEach((vehicle, index) => {
       const definition = getVehicleDefinition(vehicle.type);
       const width = definition.length * CELL_W - 8;
-      const body = this.add.image(0, 0, `vehicle-${vehicle.type}`);
+      const body = this.add.image(0, 0, TOP_DOWN_PRESENTATION ? `hf02-vehicle-${vehicle.type}` : `vehicle-${vehicle.type}`);
       const targetWidth = vehicle.type === 'motorcycle' ? 52 : width;
-      const artScale = Math.min(targetWidth / body.width, 64 / body.height);
+      const artScale = TOP_DOWN_PRESENTATION
+        ? Math.min((vehicle.type === 'motorcycle' ? 48 : width - 6) / body.width, 42 / body.height)
+        : Math.min(targetWidth / body.width, 64 / body.height);
       body.setScale(artScale);
-      const label = this.add.text(0, vehicle.type === 'ambulance' ? -35 : -5, vehicle.priority ? 'PRIORITY' : definition.shortLabel, textStyle(9, '#fff8e8')).setOrigin(0.5).setDepth(4);
+      const label = this.add.text(0, vehicle.type === 'ambulance' ? -35 : -5, vehicle.priority ? 'PRIORITY' : TOP_DOWN_PRESENTATION ? '' : definition.shortLabel, textStyle(9, '#fff8e8')).setOrigin(0.5).setDepth(4);
       if (vehicle.priority) label.setBackgroundColor('#9d3f42').setPadding(5, 2);
       let badge: Phaser.GameObjects.Container | undefined;
       if (vehicle.destination) {
@@ -360,9 +375,12 @@ export class GameScene extends Phaser.Scene {
   }
 
   private createControls(): void {
-    addButton(this, this.manifestState ? 155 : 195, 580, this.manifestState ? 184 : 202, 58, 'SAIL', () => this.attemptSail(), 'primary');
-    if (this.manifestState) addButton(this, 326, 580, 104, 50, 'RESTART ROUTE', () => this.restartRoute(), 'quiet');
-    addButton(this, 72, 646, 108, 48, 'UNDO', () => this.undo(), 'secondary'); addButton(this, 195, 646, 108, 48, 'RESET', () => this.resetLevel(), 'quiet'); addButton(this, 318, 646, 108, 48, 'ROUTES', () => this.scene.start('LevelSelect'), 'secondary');
+    this.sailButton = addButton(this, this.manifestState ? 155 : 195, 580, this.manifestState ? 184 : 202, 58, 'SAIL', () => this.attemptSail(), 'primary');
+    const restart = this.manifestState ? addButton(this, 326, 580, 104, 50, 'RESTART ROUTE', () => this.restartRoute(), 'quiet') : undefined;
+    const undo = addButton(this, 72, 646, 108, 48, 'UNDO', () => this.undo(), 'secondary');
+    const reset = addButton(this, 195, 646, 108, 48, 'RESET', () => this.resetLevel(), 'quiet');
+    addButton(this, 318, 646, 108, 48, 'ROUTES', () => this.scene.start('LevelSelect'), 'secondary');
+    this.placementControls = restart ? [this.sailButton, restart, undo, reset] : [this.sailButton, undo, reset];
     if (DEBUG_MODE) {
       this.debugText = this.add.text(8, 682, '', textStyle(10, '#ffffff', 'left')).setAlpha(0.75);
       this.input.keyboard?.on('keydown-S', () => this.debugLoadSolution());
@@ -397,13 +415,14 @@ export class GameScene extends Phaser.Scene {
       return;
     }
     this.sailing = true;
+    this.setJourneyInteraction(false);
     this.feedbackText.setText('✓ MANIFEST CLEAR • RAMP CLOSING').setColor('#d9ffd6');
     Sfx.play('ramp');
     const order = ExitSystem.unloadingOrder(this.level, this.state);
     const route = RouteSystem.simulate(this.level, this.state);
     this.tweens.add({ targets: this.ramp, scaleX: 0.22, duration: REDUCED_MOTION ? 1 : 240, ease: 'Sine.in', onComplete: () => {
       Sfx.play('horn');
-      this.feedbackText.setText('FERRY AWAY • NEXT STOP HARBOUR').setColor('#d9ffd6');
+      this.feedbackText.setText('DEPARTING • HARBOUR CLEARING').setColor('#d9ffd6');
       this.wake.setAlpha(1);
       Sfx.play('wake');
       this.tweens.add({
@@ -412,8 +431,10 @@ export class GameScene extends Phaser.Scene {
       });
       if (this.level.route) this.animateRoute(route.stops, 0);
       else {
-        this.feedbackText.setText('OPEN WATER • HARBOUR CLEAR').setColor('#d9ffd6');
-        this.journey.departToOpenWater(() => this.animateUnload(order));
+        this.journey.departToOpenWater(() => {
+          this.feedbackText.setText('OPEN WATER • HARBOUR CLEAR').setColor('#d9ffd6');
+          this.animateUnload(order);
+        });
       }
     } });
   }
@@ -436,7 +457,10 @@ export class GameScene extends Phaser.Scene {
       this.finishLevel();
       return;
     }
-    this.feedbackText.setText(`OPEN WATER • APPROACHING ${portFullName(stop.port).toUpperCase()}`).setColor('#d9ffd6'); this.journey.travelTo(stop.port,()=>this.animateRouteArrival(stops,index));
+    this.feedbackText.setText('DEPARTING • HARBOUR CLEARING').setColor('#d9ffd6');
+    this.journey.travelTo(stop.port, () => this.animateRouteArrival(stops, index), () => {
+      this.feedbackText.setText(`OPEN WATER • APPROACHING ${portFullName(stop.port).toUpperCase()}`).setColor('#d9ffd6');
+    });
   }
   private animateRouteArrival(stops: ReturnType<typeof RouteSystem.simulate>['stops'], index: number): void {
     const stop=stops[index]; if(!stop)return; this.routeText?.setText(this.formatRoute(stop.port));
@@ -607,11 +631,12 @@ export class GameScene extends Phaser.Scene {
       return;
     }
     this.sailing = true;
+    this.setJourneyInteraction(false);
     this.manifestState = ManifestSystem.transition(this.manifestState, 'sailing') ?? this.manifestState;
     if (BalanceSystem.calculate(this.level, this.state).absolute >= BalanceSystem.calculate(this.level, this.scoringState).absolute) {
       this.scoringState = { placements: this.state.placements.map((placement) => ({ ...placement })) };
     }
-    this.feedbackText.setText('✓ MANIFEST CLEAR • DEPARTING').setColor('#d9ffd6');
+    this.feedbackText.setText('✓ MANIFEST CLEAR • HARBOUR CLEARING').setColor('#d9ffd6');
     const nextPort = this.level.route!.ports[this.manifestState.portIndex + 1]!;
     const unloadIds = this.state.placements.filter((placement) => findLevelVehicle(this.level, placement.vehicleId)?.destination === nextPort).map((placement) => placement.vehicleId);
     Sfx.play('horn'); this.journey.travelTo(nextPort, () => {
@@ -625,7 +650,7 @@ export class GameScene extends Phaser.Scene {
         return vehicle ? [{ targets: vehicle, x: 438, alpha: 0, duration: REDUCED_MOTION ? 1 : 160 }] : [];
       });
       this.tweens.chain({ targets: [], tweens, onComplete: () => this.enterManifestPort(nextPort, arrivedState) });
-    });
+    }, () => this.feedbackText.setText(`OPEN WATER • APPROACHING ${portFullName(nextPort).toUpperCase()}`).setColor('#d9ffd6'));
   }
 
   private enterManifestPort(port: string, arrivedState: ManifestState): void {
@@ -633,6 +658,7 @@ export class GameScene extends Phaser.Scene {
     this.state = this.manifestState.ferry;
     this.history = [];
     this.sailing = false;
+    this.setJourneyInteraction(true);
     if (this.manifestState.phase === 'complete') {
       this.finishLevel();
       return;
@@ -648,6 +674,15 @@ export class GameScene extends Phaser.Scene {
 
   private restartRoute(): void {
     this.scene.restart({ levelId: this.level.id, attemptMetrics: MasterySystem.track(this.attemptMetrics, 'restart') });
+  }
+
+  private setJourneyInteraction(active: boolean): void {
+    this.waitingLabel?.setVisible(active);
+    this.placementControls.forEach((control) => {
+      control.setAlpha(active ? 1 : 0.38);
+      if (active) control.setInteractive({ useHandCursor: true });
+      else control.disableInteractive();
+    });
   }
 
   private trackMastery(action: Parameters<typeof MasterySystem.track>[1]): void {
