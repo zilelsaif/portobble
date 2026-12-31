@@ -1,3 +1,4 @@
+import { artworkPrefix } from '../src/config/gameConfig';
 import { describe, expect, it } from 'vitest';
 import { LEVELS, getLevel } from '../src/data/levels';
 import { PORTS, portFullName, portShortName } from '../src/data/ports';
@@ -13,6 +14,55 @@ import { TideSystem } from '../src/systems/TideSystem';
 import { ManifestSystem } from '../src/systems/ManifestSystem';
 import { MasterySystem } from '../src/systems/MasterySystem';
 import { VisualPlacementMapper } from '../src/views/VisualPlacementMapper';
+import { FerryTransformMapper } from '../src/views/FerryTransformMapper';
+
+describe('gameplay artwork', () => {
+  it.each([
+    ['', 'hf03-'],
+    ['debug&level=45&review&solve', 'hf03-'],
+    ['art=hf03', 'hf03-'],
+    ['art=hf02', 'hf02-'],
+    ['visual=legacy&art=hf03', ''],
+  ])('resolves %s to the expected asset prefix', (query, prefix) => {
+    expect(artworkPrefix(new URLSearchParams(query))).toBe(prefix);
+  });
+});
+
+describe('FerryTransformMapper', () => {
+  it('keeps all ten cell centres selectable during heel, settling and departure', () => {
+    for (const angleDegrees of [-5, -4, 0, 4, 5]) {
+      const pose = { centerX: 215, centerY: 343, angleDegrees, scaleX: 1, scaleY: 0.97 };
+      for (const x of [-128, -68, -8, 52, 112]) {
+        for (const y of [-27.5, 27.5]) {
+          const world = FerryTransformMapper.toWorld({ x, y }, pose);
+          const local = FerryTransformMapper.toLocal(world, pose);
+          expect(local.x).toBeCloseTo(x, 8);
+          expect(local.y).toBeCloseTo(y, 8);
+        }
+      }
+    }
+  });
+
+  it('keeps balanced deck anchors unchanged', () => {
+    expect(FerryTransformMapper.toWorld({ x: -60, y: 27.5 }, { centerX: 195, centerY: 341, angleDegrees: 0 })).toEqual({ x: 135, y: 368.5 });
+  });
+
+  it('rotates heavy-port and heavy-starboard anchors with the ferry', () => {
+    const port = FerryTransformMapper.toWorld({ x: 60, y: -27.5 }, { centerX: 195, centerY: 341, angleDegrees: -4 });
+    const starboard = FerryTransformMapper.toWorld({ x: 60, y: 27.5 }, { centerX: 195, centerY: 341, angleDegrees: 4 });
+    expect(port.y).toBeLessThan(341);
+    expect(starboard.y).toBeGreaterThan(341);
+  });
+
+  it('round-trips drag points through a tilted and scaled ferry transform', () => {
+    const transform = { centerX: 215, centerY: 343, angleDegrees: 4, scaleX: 1, scaleY: 0.97 };
+    const local = { x: 92, y: -27.5 };
+    const world = FerryTransformMapper.toWorld(local, transform);
+    const restored = FerryTransformMapper.toLocal(world, transform);
+    expect(restored.x).toBeCloseTo(local.x, 8);
+    expect(restored.y).toBeCloseTo(local.y, 8);
+  });
+});
 
 describe('VisualPlacementMapper', () => {
   it('keeps canonical top-down artwork exactly on logical deck centres', () => {

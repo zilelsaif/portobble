@@ -1,5 +1,5 @@
 import Phaser from 'phaser';
-import { DEBUG_MODE, TOP_DOWN_PRESENTATION } from '../config/gameConfig';
+import { ART_PREFIX, DEBUG_MODE, USE_HF03, TOP_DOWN_PRESENTATION } from '../config/gameConfig';
 
 export class BootScene extends Phaser.Scene {
   constructor() {
@@ -7,23 +7,20 @@ export class BootScene extends Phaser.Scene {
   }
   preload(): void {
     this.load.image('title-hero', 'assets/branding/portobble-title-hero.webp');
-    this.load.image('ferry', 'assets/gameplay/ferry.webp');
-    for (const vehicle of ['motorcycle', 'car', 'van', 'ambulance', 'truck']) {
-      this.load.image(`vehicle-${vehicle}`, `assets/gameplay/vehicle-${vehicle}.webp`);
+    const vehicles = ['motorcycle', 'car', 'van', 'ambulance', 'truck'];
+    const ports = { A: 'brindle', B: 'seabrook', C: 'marlow', D: 'ironhaven' };
+    const folder = USE_HF03 ? 'assets/hf03-candidates' : TOP_DOWN_PRESENTATION ? 'assets/hf02-topdown' : 'assets/gameplay';
+    const extension = TOP_DOWN_PRESENTATION && !USE_HF03 ? 'svg' : 'webp';
+    const ferry = USE_HF03 ? 'ferry-candidate' : 'ferry';
+    this.load.image(`${ART_PREFIX}ferry`, `${folder}/${ferry}.${extension}`);
+    for (const vehicle of vehicles) {
+      const suffix = USE_HF03 && (vehicle === 'car' || vehicle === 'truck') ? '-candidate' : '';
+      this.load.image(`${ART_PREFIX}vehicle-${vehicle}`, `${folder}/vehicle-${vehicle}${suffix}.${extension}`);
     }
-    this.load.image('harbour-A', 'assets/gameplay/harbour-brindle.webp');
-    this.load.image('harbour-B', 'assets/gameplay/harbour-seabrook.webp');
-    this.load.image('harbour-C', 'assets/gameplay/harbour-marlow.webp');
-    this.load.image('harbour-D', 'assets/gameplay/harbour-ironhaven.webp');
-    if (TOP_DOWN_PRESENTATION) {
-      this.load.image('hf02-ferry', 'assets/hf02-topdown/ferry.svg');
-      this.load.image('hf02-harbour-A', 'assets/hf02-topdown/harbour-brindle.svg');
-      this.load.image('hf02-harbour-B', 'assets/hf02-topdown/harbour-seabrook.svg');
-      this.load.image('hf02-harbour-C', 'assets/hf02-topdown/harbour-marlow.svg');
-      this.load.image('hf02-harbour-D', 'assets/hf02-topdown/harbour-ironhaven.svg');
-      for (const vehicle of ['motorcycle', 'car', 'van', 'ambulance', 'truck']) {
-        this.load.image(`hf02-vehicle-${vehicle}`, `assets/hf02-topdown/vehicle-${vehicle}.svg`);
-      }
+    for (const [id, name] of Object.entries(ports)) {
+      // The approved first quay predates the per-port filenames.
+      const art = USE_HF03 && id === 'A' ? 'overhead' : name;
+      this.load.image(`${ART_PREFIX}harbour-${id}`, `${folder}/harbour-${art}.${extension}`);
     }
   }
 

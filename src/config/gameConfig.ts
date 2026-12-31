@@ -26,5 +26,12 @@ const runtimeWindow = typeof window === 'undefined' ? undefined : window;
 const runtimeSearch = new URLSearchParams(runtimeWindow?.location.search ?? '');
 
 export const DEBUG_MODE = runtimeSearch.has('debug');
-export const TOP_DOWN_PRESENTATION = runtimeSearch.get('visual') !== 'legacy';
+export function artworkPrefix(search: URLSearchParams) {
+  if (search.get('visual') === 'legacy') return '';
+  return search.get('art') === 'hf02' ? 'hf02-' : 'hf03-';
+}
+
+export const ART_PREFIX = artworkPrefix(runtimeSearch);
+export const TOP_DOWN_PRESENTATION = ART_PREFIX !== '';
+export const USE_HF03 = ART_PREFIX === 'hf03-';
 export const REDUCED_MOTION = runtimeWindow?.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;

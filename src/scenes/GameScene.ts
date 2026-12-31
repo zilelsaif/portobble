@@ -1,5 +1,5 @@
 import Phaser from 'phaser';
-import { DEBUG_MODE, GAME_CONFIG, REDUCED_MOTION, TOP_DOWN_PRESENTATION } from '../config/gameConfig';
+import { ART_PREFIX, DEBUG_MODE, GAME_CONFIG, USE_HF03, REDUCED_MOTION, TOP_DOWN_PRESENTATION } from '../config/gameConfig';
 import { getLevel } from '../data/levels';
 import { getVehicleDefinition } from '../data/vehicles';
 import { getPortMetadata, portFullName, portShortName } from '../data/ports';
@@ -21,6 +21,7 @@ import { addButton, addMasteryMark, addPanel, addStars, addWaterBackdrop, textSt
 import { Sfx } from '../utils/Sfx';
 import { JourneyPresentation } from '../views/JourneyPresentation';
 import { VisualPlacementMapper, type VisualProjection } from '../views/VisualPlacementMapper';
+import { FerryTransformMapper } from '../views/FerryTransformMapper';
 
 interface GameSceneData { levelId?: number; attemptMetrics?: AttemptMetrics }
 
@@ -28,6 +29,7 @@ const DECK_X = 37;
 const DECK_Y = 286;
 const CELL_W = 60;
 const CELL_H = 55;
+const REVIEW_ART = DEBUG_MODE && new URLSearchParams(window.location.search).has('review');
 
 export class GameScene extends Phaser.Scene {
   private level!: LevelDefinition;
@@ -37,7 +39,7 @@ export class GameScene extends Phaser.Scene {
   private ferryVisual!: Phaser.GameObjects.Container;
   private ramp!: Phaser.GameObjects.Graphics;
   private wake!: Phaser.GameObjects.Graphics;
-  private exitCues: Phaser.GameObjects.GameObject[] = [];
+  private exitCues: Phaser.GameObjects.Text[] = [];
   private placementPreview!: Phaser.GameObjects.Graphics;
   private dragGhost!: Phaser.GameObjects.Graphics;
   private feedbackText!: Phaser.GameObjects.Text;
@@ -57,6 +59,8 @@ export class GameScene extends Phaser.Scene {
   private scoringState: FerryState = { placements: [] };
   private sailing = false;
   private journey!: JourneyPresentation;
+  private draggingVehicleId?: string;
+  private tiltTween?: Phaser.Tweens.Tween;
 
   constructor() {
     super('Game');
@@ -67,6 +71,8 @@ export class GameScene extends Phaser.Scene {
     this.state = { placements: [] };
     this.history = [];
     this.vehicles.clear();
+    this.draggingVehicleId = undefined;
+    this.tiltTween = undefined;
     this.exitCues = [];
     this.sailing = false;
     this.manifestState = this.level.pickups?.length ? ManifestSystem.initialState(this.level) : undefined;
@@ -105,6 +111,9 @@ export class GameScene extends Phaser.Scene {
       .setLetterSpacing(1.1).setBackgroundColor('#17313acc').setPadding(6, 2);
     this.drawFerry();
     this.createVehicles();
+    // Sample the hull after Phaser applies movement, heel and settling tweens.
+    this.events.on(Phaser.Scenes.Events.POST_UPDATE, this.syncCargo, this);
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => this.events.off(Phaser.Scenes.Events.POST_UPDATE, this.syncCargo, this));
     this.drawBalancePanel();
     this.createControls();
     this.placementPreview = this.add.graphics().setDepth(5);
@@ -113,6 +122,46 @@ export class GameScene extends Phaser.Scene {
       .setBackgroundColor('#203e4acc').setPadding(12, 5);
     this.renderState();
     const debugParams = new URLSearchParams(window.location.search);
+    if (DEBUG_MODE && debugParams.has('fps')) {
+      const meter = this.add.text(382, 236, '', textStyle(12, '#ffffff', 'right')).setOrigin(1, 0).setDepth(99).setBackgroundColor('#102f3a');
+      const samples = new Map<string, { frames: number; ms: number; slow: number }>();
+      let last = performance.now();
+      let refreshed = last;
+      const sampleFrame = (final = false) => {
+        const now = performance.now();
+        const phase = this.sailing ? 'sail' : this.draggingVehicleId ? 'drag' : 'dock';
+        if (phase === 'sail' && !samples.has('sail')) {
+          samples.set('sail', { frames: 0, ms: 0, slow: 0 });
+          last = now;
+          return;
+        }
+        const sample = samples.get(phase) ?? { frames: 0, ms: 0, slow: 0 };
+        sample.frames++;
+        if (now - last > 50) sample.slow++;
+        sample.ms += now - last;
+        samples.set(phase, sample);
+        last = now;
+        if (final || now - refreshed >= 1000) {
+          meter.setText(Array.from(samples, ([name, s]) =>
+            `${name} ${(s.frames * 1000 / s.ms).toFixed(1)} FPS • >50ms ${s.slow}/${s.frames}`).join('\n'));
+          refreshed = now;
+        }
+      };
+      const tick = () => sampleFrame();
+      const finish = () => {
+        this.events.off(Phaser.Scenes.Events.POST_UPDATE, tick);
+        sampleFrame(true);
+        const result = samples.get('sail');
+        if (result) document.title = `PORTOBBLE • ${this.game.renderer.type === Phaser.WEBGL ? 'WebGL' : 'Canvas'} • ${(result.frames * 1000 / result.ms).toFixed(1)} FPS • ${result.slow}/${result.frames} >50ms • ${Math.round(result.ms)}ms`;
+      };
+      this.events.on(Phaser.Scenes.Events.POST_UPDATE, tick);
+      this.events.once('crossingComplete', finish);
+      this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+        this.events.off(Phaser.Scenes.Events.POST_UPDATE, tick);
+        this.events.off('crossingComplete', finish);
+        document.title = GAME_CONFIG.title;
+      });
+    }
     if (DEBUG_MODE && debugParams.has('solve')) this.time.delayedCall(0, () => {
       this.debugLoadSolution();
       if (debugParams.has('sail')) this.time.delayedCall(120, () => this.attemptSail());
@@ -122,37 +171,63 @@ export class GameScene extends Phaser.Scene {
   private drawFerry(): void {
     this.wake = this.add.graphics({ x: 195, y: DECK_Y + CELL_H }).setAlpha(0);
     this.wake.lineStyle(5, GAME_CONFIG.colors.foam, 0.6).lineBetween(-178, 72, -245, 95).lineBetween(-178, 51, -258, 54);
-    const ferry = this.add.image(0, 0, TOP_DOWN_PRESENTATION ? 'hf02-ferry' : 'ferry').setDisplaySize(360, 180);
+    const ferryKey = `${ART_PREFIX}ferry`;
+    const hull = USE_HF03
+      ? this.hf03Hull(ferryKey)
+      : [this.add.image(0, 0, ferryKey).setDisplaySize(360, 180)];
     this.ramp = this.add.graphics().setVisible(false);
     if (TOP_DOWN_PRESENTATION) {
-      this.ramp.fillStyle(GAME_CONFIG.colors.orange, 1).fillRoundedRect(142, -54, 35, 108, 4);
-      this.ramp.lineStyle(3, GAME_CONFIG.colors.ink, 1).strokeRoundedRect(142, -54, 35, 108, 4);
-      this.ramp.lineStyle(3, 0xfff7df, 0.9).lineBetween(153, -27, 168, -27).lineBetween(153, 27, 168, 27);
+      this.ramp.setX(142);
+      this.ramp.fillStyle(GAME_CONFIG.colors.orange, 1).fillRoundedRect(0, -54, 35, 108, 4);
+      this.ramp.lineStyle(3, GAME_CONFIG.colors.ink, 1).strokeRoundedRect(0, -54, 35, 108, 4);
+      this.ramp.lineStyle(3, 0xfff7df, 0.9).lineBetween(11, -27, 26, -27).lineBetween(11, 27, 26, 27);
       this.ramp.setVisible(true);
     }
     const exitA = this.add.text(159, -25, 'EXIT  →', textStyle(10, '#fff7df')).setOrigin(0.5);
     const exitB = this.add.text(159, 29, 'EXIT  →', textStyle(10, '#fff7df')).setOrigin(0.5);
     this.exitCues = [exitA, exitB];
-    this.ferryVisual = this.add.container(195, DECK_Y + CELL_H, [ferry, this.ramp, exitA, exitB]);
+    this.ferryVisual = this.add.container(195, DECK_Y + CELL_H, [...hull, this.ramp, exitA, exitB]);
     if (!REDUCED_MOTION) this.tweens.add({ targets: this.ferryVisual, y: '+=2', duration: 1900, yoyo: true, repeat: -1, ease: 'Sine.inOut' });
+    if ((!DEBUG_MODE || REVIEW_ART) && !USE_HF03) return;
+    const grid = this.add.graphics();
+    this.ferryVisual.add(grid);
     for (let lane = 0; lane < 2; lane += 1) {
       for (let cell = 0; cell < 5; cell += 1) {
-        const x = DECK_X + cell * CELL_W;
-        const y = DECK_Y + lane * CELL_H;
-        if (DEBUG_MODE) this.add.text(x + 6, y + 4, `${lane === 0 ? 'A' : 'B'}${cell + 1}`, textStyle(9, '#64777a'));
+        const x = DECK_X + cell * CELL_W - this.ferryVisual.x;
+        const y = DECK_Y + lane * CELL_H - this.ferryVisual.y;
+        if (USE_HF03) grid.lineStyle(1, 0xfff3c9, 0.78).strokeRect(x, y, CELL_W, CELL_H);
+        if (DEBUG_MODE && !REVIEW_ART) this.ferryVisual.add(this.add.text(x + 6, y + 4, `${lane === 0 ? 'A' : 'B'}${cell + 1}`, textStyle(9, USE_HF03 ? '#fff6dc' : '#64777a')));
       }
     }
+  }
+
+  private hf03Hull(key: string): Phaser.GameObjects.Image[] {
+    // The 720×360 painting has five steel panels between x=160 and 567.
+    // Slice at the bulkheads so the bridge and painted ramp stay off the grid.
+    const left = DECK_X - 195;
+    const right = left + 5 * CELL_W;
+    const strip = (start: number, end: number, x: number, width: number) =>
+      this.add.image(x, 0, key).setOrigin(start / 720, 0.5)
+        .setCrop(start, 0, end - start, 360).setScale(width / (end - start), CELL_H * 2 / 154);
+    // Keep the bow rails above and below the dynamic ramp, omitting the baked ramp.
+    return [
+      strip(0, 160, -195, DECK_X),
+      strip(160, 567, left, 5 * CELL_W),
+      strip(567, 591, right, 16),
+      strip(591, 679, right + 16, 22).setCrop(591, 0, 88, 130),
+      strip(591, 679, right + 16, 22).setCrop(591, 230, 88, 130),
+    ];
   }
 
   private createVehicles(): void {
     ManifestSystem.allVehicles(this.level).forEach((vehicle, index) => {
       const definition = getVehicleDefinition(vehicle.type);
       const width = definition.length * CELL_W - 8;
-      const body = this.add.image(0, 0, TOP_DOWN_PRESENTATION ? `hf02-vehicle-${vehicle.type}` : `vehicle-${vehicle.type}`);
+      const body = this.add.image(0, 0, `${ART_PREFIX}vehicle-${vehicle.type}`);
       const targetWidth = vehicle.type === 'motorcycle' ? 52 : width;
-      const artScale = TOP_DOWN_PRESENTATION
-        ? Math.min((vehicle.type === 'motorcycle' ? 48 : width - 6) / body.width, 42 / body.height)
-        : Math.min(targetWidth / body.width, 64 / body.height);
+      const artWidth = TOP_DOWN_PRESENTATION ? (vehicle.type === 'motorcycle' ? 48 : width - 6) : targetWidth;
+      const artHeight = USE_HF03 ? 46 : TOP_DOWN_PRESENTATION ? 42 : 64;
+      const artScale = Math.min(artWidth / body.width, artHeight / body.height);
       body.setScale(artScale);
       const label = this.add.text(0, vehicle.type === 'ambulance' ? -35 : -5, vehicle.priority ? 'PRIORITY' : TOP_DOWN_PRESENTATION ? '' : definition.shortLabel, textStyle(9, '#fff8e8')).setOrigin(0.5).setDepth(4);
       if (vehicle.priority) label.setBackgroundColor('#9d3f42').setPadding(5, 2);
@@ -176,11 +251,19 @@ export class GameScene extends Phaser.Scene {
     });
   }
 
-  update(): void {
+  private syncCargo(): void {
+    if (this.draggingVehicleId) {
+      this.prepareDeckGraphics(this.dragGhost);
+      this.prepareDeckGraphics(this.placementPreview);
+    }
+    const pose = this.ferryTransform();
     for (const container of this.vehicles.values()) {
-      const overlay = container.getData('vehicleOverlay') as Phaser.GameObjects.Container | undefined;
-      overlay?.setPosition(container.x, container.y).setScale(container.scaleX, container.scaleY).setAngle(container.angle)
-        .setAlpha(container.alpha).setVisible(container.visible).setDepth(70 + container.y / 1000);
+      const overlay = container.getData('vehicleOverlay') as Phaser.GameObjects.Container;
+      if (overlay.visible !== container.visible) overlay.setVisible(container.visible);
+      if (!container.visible) continue;
+      if (container.getData('ferryAttached')) this.syncFerryAttachment(container, pose);
+      overlay.setPosition(container.x, container.y).setScale(container.scaleX, container.scaleY).setAngle(container.angle)
+        .setAlpha(container.alpha);
     }
   }
 
@@ -192,12 +275,16 @@ export class GameScene extends Phaser.Scene {
       if (this.sailing) return;
       if (this.manifestState && !ManifestSystem.canManipulate(this.manifestState, vehicle.id)) return;
       const placement = this.state.placements.find((item) => item.vehicleId === vehicle.id);
+      this.draggingVehicleId = vehicle.id;
+      this.tweens.killTweensOf(container);
+      container.setData('ferryAttached', false);
       this.dragGhost.clear();
       if (placement) {
         const definition = getVehicleDefinition(vehicle.type);
         const x = DECK_X + placement.startCell * CELL_W;
         const y = DECK_Y + placement.lane * CELL_H;
-        this.dragGhost.lineStyle(2, GAME_CONFIG.colors.gold, 0.65).strokeRoundedRect(x + 4, y + 5, definition.length * CELL_W - 8, CELL_H - 10, 7);
+        this.prepareDeckGraphics(this.dragGhost);
+        this.dragGhost.lineStyle(2, GAME_CONFIG.colors.gold, 0.65).strokeRoundedRect(x - 195 + 4, y - (DECK_Y + CELL_H) + 5, definition.length * CELL_W - 8, CELL_H - 10, 7);
       }
       container.setDepth(30).setScale(1.04).setAngle(-1.5);
       this.setBadgeScreenScale(container, 1.04);
@@ -210,15 +297,17 @@ export class GameScene extends Phaser.Scene {
       container.setPosition(dragX, dragY);
       this.drawPlacementPreview(vehicle, dragX, dragY);
     });
-    container.on('dragend', (pointer: Phaser.Input.Pointer) => {
+    container.on('dragend', () => {
       if (this.sailing) return;
       if (this.manifestState && !ManifestSystem.canManipulate(this.manifestState, vehicle.id)) {
+        this.draggingVehicleId = undefined;
         this.renderState();
         return;
       }
       this.placementPreview.clear();
       this.dragGhost.clear();
-      const candidate = this.candidateAt(vehicle, pointer.worldX, pointer.worldY);
+      // Phaser drag coordinates preserve the grab offset, including an off-centre grab.
+      const candidate = this.candidateAt(vehicle, container.x, container.y);
       const previous = this.state.placements.find((placement) => placement.vehicleId === vehicle.id);
       if (candidate) {
         const result = PlacementSystem.validate(this.level, this.state, candidate);
@@ -242,6 +331,7 @@ export class GameScene extends Phaser.Scene {
       } else {
         this.feedbackText.setText('DROP ON THE FERRY DECK').setColor('#fff7df');
       }
+      this.draggingVehicleId = undefined;
       this.renderState(vehicle.id);
       if (this.manifestState) this.manifestState = { ...this.manifestState, ferry: this.state };
     });
@@ -249,10 +339,11 @@ export class GameScene extends Phaser.Scene {
 
   private candidateAt(vehicle: VehicleInstance, x: number, y: number): Placement | null {
     const definition = getVehicleDefinition(vehicle.type);
-    const lane = Math.round((y - (DECK_Y + CELL_H / 2)) / CELL_H);
-    if (lane < 0 || lane > 1 || y < DECK_Y - 20 || y > DECK_Y + CELL_H * 2 + 20) return null;
-    const startCell = Math.round((x - DECK_X - definition.length * CELL_W / 2) / CELL_W);
-    if (x < DECK_X - 20 || x > DECK_X + CELL_W * 5 + 20) return null;
+    const deckPoint = this.worldToDeckPoint(x, y);
+    const lane = Math.round((deckPoint.y - (DECK_Y + CELL_H / 2)) / CELL_H);
+    if (lane < 0 || lane > 1 || deckPoint.y < DECK_Y - 20 || deckPoint.y > DECK_Y + CELL_H * 2 + 20) return null;
+    const startCell = Math.round((deckPoint.x - DECK_X - definition.length * CELL_W / 2) / CELL_W);
+    if (deckPoint.x < DECK_X - 20 || deckPoint.x > DECK_X + CELL_W * 5 + 20) return null;
     return { vehicleId: vehicle.id, lane: lane as LaneIndex, startCell };
   }
 
@@ -266,9 +357,9 @@ export class GameScene extends Phaser.Scene {
     const px = DECK_X + candidate.startCell * CELL_W;
     const py = DECK_Y + candidate.lane * CELL_H;
     this.placementPreview.fillStyle(valid ? GAME_CONFIG.colors.green : GAME_CONFIG.colors.red, 0.38)
-      .fillRoundedRect(px + 2, py + 2, definition.length * CELL_W - 4, CELL_H - 4, 8);
+      .fillRoundedRect(px - 195 + 2, py - (DECK_Y + CELL_H) + 2, definition.length * CELL_W - 4, CELL_H - 4, 8);
     this.placementPreview.lineStyle(3, valid ? 0xc4f0c4 : 0xffbbb2, 0.9)
-      .strokeRoundedRect(px + 2, py + 2, definition.length * CELL_W - 4, CELL_H - 4, 8);
+      .strokeRoundedRect(px - 195 + 2, py - (DECK_Y + CELL_H) + 2, definition.length * CELL_W - 4, CELL_H - 4, 8);
   }
 
   private renderState(animatedVehicleId?: string): void {
@@ -283,6 +374,7 @@ export class GameScene extends Phaser.Scene {
         container.setVisible(false).disableInteractive();
         return;
       }
+      this.tweens.killTweensOf(container);
       container.setVisible(true).setInteractive({ useHandCursor: true, draggable: true });
       this.input.setDraggable(container);
       const locked = this.manifestState?.lockedVehicleIds.includes(vehicle.id) ?? false;
@@ -290,25 +382,26 @@ export class GameScene extends Phaser.Scene {
       const baseArtScale = container.getData('baseArtScale') as number;
       const placement = this.state.placements.find((item) => item.vehicleId === vehicle.id);
       let projection: VisualProjection;
-      let duration: number;
-      let ease: string;
       if (placement) {
         const length = getVehicleDefinition(vehicle.type).length;
         const logicalX = DECK_X + placement.startCell * CELL_W + length * CELL_W / 2;
         const logicalY = DECK_Y + placement.lane * CELL_H + CELL_H / 2;
         projection = VisualPlacementMapper.deck(vehicle.type, placement.lane, logicalX, logicalY);
-        duration = 190;
-        ease = 'Back.out';
+        container.setData('ferryAttached', true).setData('deckAnchorX', logicalX).setData('deckAnchorY', logicalY);
       } else {
         projection = VisualPlacementMapper.staging(vehicle.type, visibleIndex);
-        duration = 180;
-        ease = 'Sine.out';
+        container.setData('ferryAttached', false);
       }
+      container.setData('visualProjection', projection);
       this.applyVehicleProjection(container, projection, baseArtScale);
-      if (animatedVehicleId === vehicle.id && !REDUCED_MOTION) {
-        this.tweens.add({ targets: container, x: projection.x, y: projection.y, scale: projection.containerScale, angle: 0, duration, ease });
+      if (placement) {
+        container.setScale(projection.containerScale).setAngle(this.ferryVisual.angle);
+        this.syncFerryAttachment(container);
+      } else if (animatedVehicleId === vehicle.id && !REDUCED_MOTION) {
+        this.tweens.add({ targets: container, x: projection.x, y: projection.y, scale: projection.containerScale, angle: 0, duration: 180, ease: 'Sine.out' });
       } else container.setPosition(projection.x, projection.y).setScale(projection.containerScale).setAngle(0);
       container.setDepth(projection.depth);
+      (container.getData('vehicleOverlay') as Phaser.GameObjects.Container).setDepth(70 + projection.y / 1000);
     });
     this.updateBalance(animatedVehicleId !== undefined);
     if (animatedVehicleId && !REDUCED_MOTION) {
@@ -334,6 +427,49 @@ export class GameScene extends Phaser.Scene {
     lock?.setPosition(-anchorX, (projection.overlayY + 13) * inverseScale);
   }
 
+  private ferryTransform() {
+    return {
+      centerX: this.ferryVisual.x,
+      centerY: this.ferryVisual.y,
+      angleDegrees: this.ferryVisual.angle,
+      scaleX: this.ferryVisual.scaleX,
+      scaleY: this.ferryVisual.scaleY,
+    };
+  }
+
+  private syncFerryAttachment(container: Phaser.GameObjects.Container, pose = this.ferryTransform()): void {
+    const anchorX = container.getData('deckAnchorX') as number | undefined;
+    const anchorY = container.getData('deckAnchorY') as number | undefined;
+    if (anchorX === undefined || anchorY === undefined) return;
+    const point = FerryTransformMapper.toWorld({ x: anchorX - 195, y: anchorY - (DECK_Y + CELL_H) }, pose);
+    const projection = container.getData('visualProjection') as VisualProjection;
+    container.setPosition(point.x, point.y).setRotation(this.ferryVisual.rotation)
+      .setScale(projection.containerScale * this.ferryVisual.scaleX, projection.containerScale * this.ferryVisual.scaleY);
+  }
+
+  private worldToDeckPoint(x: number, y: number): { x: number; y: number } {
+    const local = FerryTransformMapper.toLocal({ x, y }, this.ferryTransform());
+    return { x: local.x + 195, y: local.y + DECK_Y + CELL_H };
+  }
+
+  private prepareDeckGraphics(graphics: Phaser.GameObjects.Graphics): void {
+    graphics.setPosition(this.ferryVisual.x, this.ferryVisual.y).setAngle(this.ferryVisual.angle)
+      .setScale(this.ferryVisual.scaleX, this.ferryVisual.scaleY);
+  }
+
+  private unloadTween(container: Phaser.GameObjects.Container, duration: number, fade = true) {
+    // Queued cargo stays on its cell until its own tween starts. Exit along the tilted lane.
+    return {
+      targets: container,
+      duration: REDUCED_MOTION ? 1 : duration,
+      ease: 'Sine.in',
+      onStart: () => container.setData('ferryAttached', false),
+      x: 438,
+      y: () => container.y + (438 - container.x) * Math.tan(this.ferryVisual.rotation),
+      alpha: fade ? 0 : 1,
+    };
+  }
+
   private drawBalancePanel(): void {
     this.balancePanel = addPanel(this, 195, 505, 350, 94);
     this.add.text(36, 469, '◀  PORT', textStyle(10, '#52666b')).setOrigin(0, 0.5);
@@ -357,9 +493,11 @@ export class GameScene extends Phaser.Scene {
     const icon = result.label === 'PERFECT' || result.label === 'SAFE' ? '●' : result.label === 'WARNING' ? '▲' : '✕';
     this.balanceText.setText(`${icon} ${result.label} • ${result.value === 0 ? 'EVEN' : result.value < 0 ? 'HEAVY PORT' : 'HEAVY STARBOARD'}`).setColor(color);
     const tilt = Phaser.Math.Clamp(result.value * 0.75, -4, 4);
+    this.tiltTween?.stop();
+    this.tweens.killTweensOf(this.balanceNeedle);
     if (animate && !REDUCED_MOTION) {
       this.tweens.add({ targets: this.balanceNeedle, x: needleX, duration: 230, ease: 'Sine.out' });
-      this.tweens.add({ targets: this.ferryVisual, angle: tilt, duration: 280, ease: 'Back.out' });
+      this.tiltTween = this.tweens.add({ targets: this.ferryVisual, angle: tilt, duration: 280, ease: 'Back.out' });
     } else {
       this.balanceNeedle.x = needleX;
       this.ferryVisual.setAngle(tilt);
@@ -382,13 +520,13 @@ export class GameScene extends Phaser.Scene {
     addButton(this, 318, 646, 108, 48, 'ROUTES', () => this.scene.start('LevelSelect'), 'secondary');
     this.placementControls = restart ? [this.sailButton, restart, undo, reset] : [this.sailButton, undo, reset];
     if (DEBUG_MODE) {
-      this.debugText = this.add.text(8, 682, '', textStyle(10, '#ffffff', 'left')).setAlpha(0.75);
+      if (!REVIEW_ART) this.debugText = this.add.text(8, 682, '', textStyle(10, '#ffffff', 'left')).setAlpha(0.75);
       this.input.keyboard?.on('keydown-S', () => this.debugLoadSolution());
     }
   }
 
   private attemptSail(): void {
-    if (this.sailing) return;
+    if (this.sailing || this.draggingVehicleId) return;
     if (this.manifestState) {
       this.attemptManifestSail();
       return;
@@ -420,13 +558,14 @@ export class GameScene extends Phaser.Scene {
     Sfx.play('ramp');
     const order = ExitSystem.unloadingOrder(this.level, this.state);
     const route = RouteSystem.simulate(this.level, this.state);
+    this.exitCues.forEach(cue => cue.setVisible(false));
     this.tweens.add({ targets: this.ramp, scaleX: 0.22, duration: REDUCED_MOTION ? 1 : 240, ease: 'Sine.in', onComplete: () => {
       Sfx.play('horn');
       this.feedbackText.setText('DEPARTING • HARBOUR CLEARING').setColor('#d9ffd6');
       this.wake.setAlpha(1);
       Sfx.play('wake');
       this.tweens.add({
-        targets: [this.ferryVisual, this.wake, ...this.vehicles.values()], x: '+=20', duration: REDUCED_MOTION ? 1 : 650,
+        targets: [this.ferryVisual, this.wake], x: USE_HF03 ? '+=6' : '+=20', duration: REDUCED_MOTION ? 1 : 650,
         ease: 'Sine.inOut',
       });
       if (this.level.route) this.animateRoute(route.stops, 0);
@@ -442,11 +581,12 @@ export class GameScene extends Phaser.Scene {
   private animateUnload(order: Placement[]): void {
     const tweens = order.flatMap((placement) => {
       const container = this.vehicles.get(placement.vehicleId);
-      return container ? [{ targets: container, x: 438, duration: REDUCED_MOTION ? 1 : 150, ease: 'Sine.in' }] : [];
+      return container ? [this.unloadTween(container, 150, false)] : [];
     });
     this.feedbackText.setText(this.level.rules.priorityExit ? 'RAMP OPEN • PRIORITY VEHICLE FIRST' : 'RAMP OPEN • UNLOADING').setColor('#d9ffd6');
     Sfx.play('ramp');
     this.tweens.add({ targets: this.ramp, scaleX: 1, duration: REDUCED_MOTION ? 1 : 220, ease: 'Sine.out', onComplete: () => {
+      this.exitCues.forEach(cue => cue.setVisible(true));
       this.tweens.chain({ targets: [], tweens, onComplete: () => this.finishLevel() });
     } });
   }
@@ -457,12 +597,14 @@ export class GameScene extends Phaser.Scene {
       this.finishLevel();
       return;
     }
+    this.setRampOpen(false);
     this.feedbackText.setText('DEPARTING • HARBOUR CLEARING').setColor('#d9ffd6');
     this.journey.travelTo(stop.port, () => this.animateRouteArrival(stops, index), () => {
       this.feedbackText.setText(`OPEN WATER • APPROACHING ${portFullName(stop.port).toUpperCase()}`).setColor('#d9ffd6');
     });
   }
   private animateRouteArrival(stops: ReturnType<typeof RouteSystem.simulate>['stops'], index: number): void {
+    this.setRampOpen(true);
     const stop=stops[index]; if(!stop)return; this.routeText?.setText(this.formatRoute(stop.port));
     const departingLeg = this.level.route?.legs?.find((leg) => leg.from === stop.port);
     this.updateTideHud(departingLeg);
@@ -470,7 +612,7 @@ export class GameScene extends Phaser.Scene {
     Sfx.play('ramp');
     const tweens = stop.unloadedVehicleIds.flatMap((vehicleId) => {
       const container = this.vehicles.get(vehicleId);
-      return container ? [{ targets: container, x: 438, alpha: 0, duration: REDUCED_MOTION ? 1 : 180, ease: 'Sine.in' }] : [];
+      return container ? [this.unloadTween(container, 180)] : [];
     });
     this.tweens.chain({
       targets: [],
@@ -489,6 +631,7 @@ export class GameScene extends Phaser.Scene {
   }
 
   private finishLevel(): void {
+    if (DEBUG_MODE) this.events.emit('crossingComplete');
     const stars = ScoreSystem.stars(this.level, this.manifestState ? this.scoringState : this.state);
     const before = SaveSystem.load();
     const masteryEarned = MasterySystem.evaluate(this.level.mastery, this.attemptMetrics, this.level, this.manifestState ? this.scoringState : this.state);
@@ -616,6 +759,11 @@ export class GameScene extends Phaser.Scene {
     if (vehicle) this.tweens.add({ targets: vehicle, scaleX: 1.05, scaleY: 1.05, duration: 120, yoyo: true, repeat: 2 });
   }
 
+  private setRampOpen(open: boolean): void {
+    this.ramp.setScale(open ? 1 : 0.22, 1);
+    this.exitCues.forEach(cue => cue.setVisible(open));
+  }
+
   private attemptManifestSail(): void {
     if (!this.manifestState) return;
     this.manifestState = { ...this.manifestState, ferry: this.state };
@@ -639,7 +787,9 @@ export class GameScene extends Phaser.Scene {
     this.feedbackText.setText('✓ MANIFEST CLEAR • HARBOUR CLEARING').setColor('#d9ffd6');
     const nextPort = this.level.route!.ports[this.manifestState.portIndex + 1]!;
     const unloadIds = this.state.placements.filter((placement) => findLevelVehicle(this.level, placement.vehicleId)?.destination === nextPort).map((placement) => placement.vehicleId);
+    this.setRampOpen(false);
     Sfx.play('horn'); this.journey.travelTo(nextPort, () => {
+      this.setRampOpen(true);
       if (!this.manifestState) return;
       const arrivedState = ManifestSystem.arrive(this.level, { ...this.manifestState, ferry: this.state });
       this.manifestState = { ...this.manifestState, portIndex: arrivedState.portIndex, phase: 'unloading' };
@@ -647,7 +797,7 @@ export class GameScene extends Phaser.Scene {
       this.feedbackText.setText(`${portFullName(nextPort).toUpperCase()} • UNLOADING ${unloadIds.length}`).setColor('#d9ffd6');
       const tweens = unloadIds.flatMap((id) => {
         const vehicle = this.vehicles.get(id);
-        return vehicle ? [{ targets: vehicle, x: 438, alpha: 0, duration: REDUCED_MOTION ? 1 : 160 }] : [];
+        return vehicle ? [this.unloadTween(vehicle, 160)] : [];
       });
       this.tweens.chain({ targets: [], tweens, onComplete: () => this.enterManifestPort(nextPort, arrivedState) });
     }, () => this.feedbackText.setText(`OPEN WATER • APPROACHING ${portFullName(nextPort).toUpperCase()}`).setColor('#d9ffd6'));

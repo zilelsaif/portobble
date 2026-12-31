@@ -52,11 +52,34 @@ export function addStars(scene: Phaser.Scene, x: number, y: number, stars: numbe
 }
 export function addMasteryMark(scene: Phaser.Scene, x: number, y: number, size = 18): Phaser.GameObjects.Container { const g=scene.add.graphics(); const s=size/18; g.lineStyle(2*s,VISUAL.color.amber,1).strokeCircle(0,-5*s,3*s).lineBetween(0,-2*s,0,7*s).lineBetween(-7*s,3*s,0,8*s).lineBetween(7*s,3*s,0,8*s); return scene.add.container(x,y,[g]); }
 
-export function addWaterBackdrop(scene: Phaser.Scene, harbour = true): Phaser.GameObjects.Container {
-  scene.cameras.main.setBackgroundColor(GAME_CONFIG.colors.deepWater);
+function waterSurface(scene: Phaser.Scene) {
+  const { width, height, colors } = GAME_CONFIG;
+  if (scene.game.renderer.type === Phaser.CANVAS) {
+    // Canvas ignores Graphics.fillGradientStyle. Stretch a shared column across the water.
+    const key = 'water-gradient';
+    if (!scene.textures.exists(key)) {
+      const texture = scene.textures.createCanvas(key, 1, height + 20)!;
+      const context = texture.getContext();
+      const gradient = context.createLinearGradient(0, 0, 0, height + 20);
+      gradient.addColorStop(0, Phaser.Display.Color.IntegerToColor(colors.waterLight).rgba);
+      gradient.addColorStop(1, Phaser.Display.Color.IntegerToColor(colors.deepWater).rgba);
+      context.fillStyle = gradient;
+      context.fillRect(0, 0, 1, height + 20);
+      context.fillStyle = 'rgba(22, 63, 75, 0.35)';
+      context.fillRect(0, 380, 1, 340);
+      texture.refresh();
+    }
+    return scene.add.image(-20, -10, key).setOrigin(0).setDisplaySize(width + 40, height + 20);
+  }
   const water = scene.add.graphics();
   water.fillGradientStyle(GAME_CONFIG.colors.waterLight, GAME_CONFIG.colors.waterLight, GAME_CONFIG.colors.deepWater, GAME_CONFIG.colors.deepWater, 1).fillRect(-20, -10, GAME_CONFIG.width + 40, GAME_CONFIG.height + 20);
   water.fillStyle(0x163f4b, 0.35).fillRect(-20, 370, GAME_CONFIG.width + 40, 340);
+  return water;
+}
+
+export function addWaterBackdrop(scene: Phaser.Scene, harbour = true): Phaser.GameObjects.Container {
+  scene.cameras.main.setBackgroundColor(GAME_CONFIG.colors.deepWater);
+  const water = waterSurface(scene);
   const waves = scene.add.graphics();
   waves.lineStyle(2, GAME_CONFIG.colors.foam, 0.16);
   for (let y = 18; y < GAME_CONFIG.height; y += 31) {
