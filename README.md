@@ -1,4 +1,6 @@
-# PORTOBBLE v0.7
+# PORTOBBLE v0.8
+
+[Play the live game](https://portobble.pages.dev/) · [Master design and technical reference](GAME-DESIGN.md)
 
 PORTOBBLE is a portrait-first ferry logistics puzzle set in a stylized miniature harbour. A successful load must fit on the deck, balance the ferry, and let priority vehicles reach an exit in the required order.
 
@@ -54,7 +56,7 @@ Completion stars and the next unlocked level are saved in browser local storage 
 
 In debug mode:
 
-- Use **UNLOCK ALL** on Level Select to unlock all ten levels.
+- Use **UNLOCK** on Level Select to unlock all 50 levels. Use a separate browser profile for debug play because progress is saved locally.
 - Press `R` on Level Select to clear progression.
 - Logical ferry cell IDs and numeric balance values are visible during play.
 
@@ -65,7 +67,7 @@ For a manual reset, remove the `portobble-save-v1` entry in the browser's Applic
 ```text
 src/
   config/      visible title and game-wide dimensions/colours
-  data/        central vehicle definitions and ten handcrafted levels
+  data/        central vehicle definitions and 50 handcrafted levels
   models/      framework-independent game types
   systems/     placement, balance, manifest phases, route/tide simulation, validation, solver, save, scoring
   scenes/      Phaser boot, title, level select, and gameplay scenes
@@ -118,4 +120,4 @@ Use the following Git integration settings:
 - Root directory: repository root
 - Node version: `24.20.0` (pinned in `.node-version`)
 
-No runtime environment variables are required for v0.2. A push to `main` triggers a production deployment; non-production branches remain available for Cloudflare preview deployments.
+No runtime environment variables are required for v0.7.0. A push to `main` triggers a production deployment; non-production branches remain available for Cloudflare preview deployments.

@@ -1,7 +1,7 @@
 export const GAME_CONFIG = {
   title: 'PORTOBBLE',
   subtitle: 'Maritime Logistics Puzzles',
-  version: 'v0.7',
+  version: 'v0.8',
   width: 390,
   height: 700,
   colors: {

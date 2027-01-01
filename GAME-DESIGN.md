@@ -1,6 +1,24 @@
 # PORTOBBLE — Master Design & Technical Reference
 
-## v0.7 development
+## v0.7.0 released
+
+The approved [v0.7.0 tag](https://github.com/zilelsaif/portobble/tree/v0.7.0) points to `ea3f160`.
+
+The release passed 137 automated tests and a clean production build. The solver verified all 50 levels and 33 mastery objectives. The live Level 1 check earned three stars and mastery. All 14 runtime files matched the verified build after normalising HTML line endings.
+
+## v0.8 — first-time player guidance
+
+The first three routes use the objective strip and placement preview for non-blocking tips. The deck remains interactive. SKIP TIPS restores the original hint for the rest of the game session. Reloading starts a new session. A route with saved stars uses the regular interface on replay.
+
+- Level 1: highlight a waiting car and two adjacent cells. Clear the outline on pickup and restore it when the deck empties. Either car and any legal slot work. Suggest the opposite row for the second car.
+- Level 2: use the existing deck preview to explain the one-cell motorcycle and two-cell car. Keep the exit and destination labels readable.
+- Level 3: use the live balance result to identify the heavy lane and suggest moving weight to the other side. Clear the hint when balance returns to the safe range.
+
+GameScene refreshes tips from the current deck on placement, return, Undo and Reset. The existing placement, balance and departure validators decide whether a slot is clear, the load is safe and SAIL is appropriate. Tip dismissal has no move or mastery cost. CONTINUE keeps the existing progression behaviour. The save schema is unchanged.
+
+Acceptance: a new player can complete the first three routes without verbal help. Check drag, Undo, Reset and resume at 360 × 640 and 390 × 844. Compare Level 45 against the PC-A10 baseline below.
+
+## Accepted presentation
 
 The owner approved HF03 as the default orthographic presentation across all 50 levels. Vehicles follow the deck during heel and travel. The original grid and gameplay rules remain authoritative.
 
